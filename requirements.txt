@@ -1,0 +1,11 @@
+langchain
+langchain-google-genai
+langfuse
+grandalf
+redis
+langchain-redis
+fastapi
+uvicorn
+requests
+gradio
+-e .

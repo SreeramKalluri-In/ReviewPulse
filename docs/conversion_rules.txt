@@ -1,0 +1,151 @@
+RULES TO BUILD A REVIEWPULSE TEST SET
+Source: hf:ml-hub/flipkart-reviews, config "default", split "train" (30K rows)
+
+Apply the steps in order. All labels are decided from the meaning of the
+review text.
+
+
+1. INPUT COLUMNS
+----------------
+Use:
+  text          -> the review (copy it exactly, do not correct spelling)
+  row number    -> saved as "row" (counting starts at 0)
+Use only as a hint:
+  Rate, Review (short title), labels, sentiment_code
+Do not use:
+  product_name, product_price
+
+The source labels often disagree with the text. Never copy them without
+reading the review.
+
+
+2. OUTPUT FORMAT
+----------------
+One JSON object per line (JSONL), UTF-8.
+
+{"review": "...", "sentiment": "negative", "severity": "medium",
+ "topics": ["product_quality"], "spam": "not_spam", "priority": "normal",
+ "kind": "negative", "source": "hf:ml-hub/flipkart-reviews train", "row": 87}
+
+Allowed values:
+  sentiment  positive | negative | neutral | mixed
+  severity   low | medium | high | critical
+  topics     list of: product_quality, delivery, customer_service,
+             pricing, features, other
+  spam       spam | not_spam
+  priority   URGENT | normal | low | none
+  kind       short note on the case, e.g. safety, mixed, sarcasm
+
+
+3. CLEAN AND SELECT
+-------------------
+3.1  Skip empty rows and rows whose text cannot be understood.
+3.2  Remove duplicates (compare text in lowercase with extra spaces removed).
+3.3  Prefer reviews of 4 words or more. Keep only a few very short ones,
+     such as "ok" or "usefull", as hard cases.
+3.4  Skip reviews containing personal data: names with contact details,
+     phone numbers, email addresses, home addresses, order IDs.
+3.5  Take no more than about one third of the set from one product type.
+
+
+4. MIX (for 100 reviews)
+------------------------
+Suggested targets. Do not change a label to reach a target.
+  URGENT                          8 to 15
+  Negative, not urgent            30 to 35
+  Mixed                           15 to 20
+  Neutral                         5 to 10
+  Positive                        25 to 30
+  Hard cases (inside the above)   at least 10: typos, Hinglish or other
+                                  code-mixing, sarcasm, resolved problems,
+                                  risk words with no real risk
+
+
+5. SPAM
+-------
+spam      promotion, referral code, link or contact request, unrelated
+          message, repeated words, random characters
+not_spam  everything else, including very short or badly written reviews
+
+For a spam row, always set:
+  sentiment = neutral, severity = low, topics = ["other"], priority = none
+
+
+6. SENTIMENT
+------------
+positive  mainly praise
+negative  mainly complaint
+mixed     clear praise AND clear complaint
+neutral   no clear opinion ("ok", "it is ok", "i dont no what it is")
+
+Tie breakers:
+  - A tiny side remark in a happy review stays positive.
+  - A problem that was fixed, with a happy ending, is positive. If real
+    complaint remains, it is mixed.
+  - Sarcasm takes its real meaning, usually negative.
+  - If Rate disagrees with the text, the text wins.
+
+
+7. SEVERITY
+-----------
+Use the first level that matches.
+
+critical  Safety risk or injury: fire, smoke, sparks, electric shock,
+          melting, burnt part, swelling battery, dangerous overheating.
+high      Damaged or missing item that makes the product unusable; repair,
+          refund or replacement still unresolved; legal threat; threat to
+          post on social media.
+medium    Any other complaint, including the complaint in a mixed review.
+low       Praise, neutral comment or spam.
+
+A risk word alone is not a risk. "burned food is hard to clean" or
+"water gets hot in 12 minutes" is not critical.
+
+
+8. TOPICS
+---------
+Choose every topic the review mentions. If none fits, use ["other"].
+
+product_quality   build, material, durability, damage, defects, stopped
+                  working, general "good/bad product", performance
+delivery          delivery time, packing, courier, condition of the box
+customer_service  service, technician, installation, demo, repair,
+                  replacement, refund, return policy, support
+pricing           price, value for money, extra charges, cost
+features          a specific part or function: camera, battery, sound,
+                  speed, noise, cooling, motor, wire, switch, lights, screen
+
+
+9. PRIORITY (calculated, never chosen by hand)
+----------------------------------------------
+This is the same order the application uses.
+  1. spam = spam                      -> none
+  2. severity = high or critical      -> URGENT
+  3. sentiment = negative or mixed    -> normal
+  4. otherwise                        -> low
+
+
+10. CHECKS BEFORE USE
+---------------------
+  [ ] Every line is valid JSON with all five main fields.
+  [ ] Only allowed values appear.
+  [ ] No duplicate reviews.
+  [ ] priority matches step 9 on every line.
+  [ ] Every row number points to the same text in the source.
+  [ ] A second person labels at least all URGENT rows and 20 others.
+      Discuss disagreements and update these rules.
+  [ ] Keep the test set separate. Do not copy its reviews into prompts.
+
+When scoring, compare topics as a set, since order does not matter.
+
+
+11. LIMITS OF THIS SOURCE
+-------------------------
+  - Text is already lowercased and mostly stripped of punctuation, so it
+    does not test capital letters, "!!!" or emojis.
+  - Spam, legal threats, social media threats, Hinglish, sarcasm and
+    instructions hidden in reviews are rare or missing in the rows sampled
+    earlier. Write extra examples for them, set "source": "synthetic",
+    leave out "row", and report their scores separately.
+  - The dataset page shows no licence. Check this before sharing the data
+    or using it commercially.
