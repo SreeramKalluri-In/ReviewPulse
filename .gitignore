@@ -16,3 +16,6 @@ wheels/
 
 # Gradio working files
 .gradio/
+
+# Modal
+.modal/

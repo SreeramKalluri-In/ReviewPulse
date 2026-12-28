@@ -14,5 +14,5 @@ try:
     # Turn on the cache
     set_llm_cache(RedisCache(redis_client=client, ttl=config.CACHE_SECONDS))
     print("Redis cache is ON")
-except redis.RedisError as error:
+except (redis.RedisError, ValueError) as error:  # ValueError: badly written URL
     print("Redis cache is OFF:", error)

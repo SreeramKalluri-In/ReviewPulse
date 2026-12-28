@@ -1,0 +1,144 @@
+Deploy ReviewPulse on Modal
+
+Run every command from the project root (the folder with pyproject.toml).
+The image is built from the pyproject.toml and uv.lock in the current folder.
+
+
+Step 01:
+Create the account and add a payment method
+Go to modal.com and create an account. Add a payment method in your workspace settings.
+The Starter plan includes $30 of free credits each month, but a payment method is required before you can use GPUs later.
+(ReviewPulse does not use a GPU: it calls Gemini.)
+
+
+Step 02:
+Install the client and log in
+Modal is already listed in pyproject.toml, so uv installs it with everything else.
+```
+uv sync
+uv run modal setup
+uv run modal --version
+uv run modal changelog --last 3
+```
+
+
+Step 03:
+Run your first function on your laptop and in the cloud
+smoke.py is in the project root.
+The function body prints a line. .local() runs it on your laptop. .remote() runs it in a Modal container.
+```
+# smoke.py - run: uv run modal run smoke.py
+import modal
+
+app = modal.App("reviewpulse-smoke")
+
+@app.function()
+def ping(name: str) -> str:
+    print(f"Hello from a Modal container, {name}!")
+    return f"pong from {name}"
+
+@app.local_entrypoint()
+def main():
+    print("Laptop says:", ping.local("laptop"))
+    print("Cloud says:", ping.remote("cloud"))
+```
+```
+uv run modal run smoke.py
+```
+
+Expected result:
+```
+✓ Initialized. View run at https://modal.com/apps/<workspace>/main/ap-...
+✓ Created objects.
+├── ✓ Uploaded ...\reviewpulse\smoke.py
+└── ✓ Created Function ping.
+Hello from a Modal container, laptop!
+Laptop says: pong from laptop
+Hello from a Modal container, cloud!
+Cloud says: pong from cloud
+Stopping app - local entrypoint completed.
+✓ App completed. View run at https://modal.com/apps/<workspace>/main/ap-...
+```
+
+
+Step 04:
+Create the Secret for the Gemini, Langfuse and Redis keys
+A Secret is a named set of environment variables. The app expects one called app-keys.
+The keys never appear in your Python files.
+
+The .env file holds these names (see .env.example). Only GEMINI_API_KEY is required.
+    GEMINI_API_KEY
+    LANGFUSE_PUBLIC_KEY
+    LANGFUSE_SECRET_KEY
+    LANGFUSE_BASE_URL
+    REDIS_URL
+
+Create the Secret from that file. This uploads every value in .env:
+```
+uv run modal secret create app-keys --from-dotenv .env
+```
+To change a key later, edit .env, run the same command with --force, then deploy again (Step 06).
+--force replaces the whole Secret, so .env must hold every key.
+
+REDIS_URL must be reachable from the internet (not localhost) and the server
+needs JSON support (Redis 8 has it). Without it the app still works, with no cache.
+
+To check:
+```
+uv run modal secret list
+```
+
+
+Step 05:
+Test the app in the cloud before deploying
+src/reviewpulse/modal_app.py defines the image, the Secret and three functions:
+    analyse_review   runs the pipeline on one review
+    api              the REST API (api.py)
+    ui               the Gradio web page (ui.py)
+```
+uv run modal run src/reviewpulse/modal_app.py
+uv run modal run src/reviewpulse/modal_app.py --review "The charger started smoking."
+```
+The first run is slower because Modal builds the image.
+Each run prints the support ticket. In the logs, check for "Redis cache is ON".
+
+
+Step 06:
+Deploy
+```
+uv run modal deploy src/reviewpulse/modal_app.py
+```
+Modal prints two URLs, one for api and one for ui.
+Run the same command again after any code, dependency or Secret change.
+After changing dependencies, run "uv lock" first so uv.lock is up to date.
+
+The ui URL is public. Anyone who has it can use your Gemini quota.
+The api URL needs a proxy auth token (Step 07).
+
+
+Step 07:
+Call the API
+In your Modal workspace settings, create a Proxy Auth Token. It gives a token ID (wk-...)
+and a token secret (ws-...). Send them in the Modal-Key and Modal-Secret headers.
+Keep them out of this file and out of git.
+
+PowerShell (replace the URL with the api URL from Step 06):
+```
+$url = "https://<workspace>--reviewpulse-api.modal.run"
+$headers = @{ "Modal-Key" = "wk-..."; "Modal-Secret" = "ws-..." }
+
+Invoke-RestMethod "$url/health" -Headers $headers
+
+$body = @{ review = "My order arrived broken and nobody answers my emails." } | ConvertTo-Json
+Invoke-RestMethod "$url/review" -Method Post -Headers $headers -ContentType "application/json" -Body $body
+```
+
+
+Step 08:
+Watch, and stop when you are done
+```
+uv run modal app list
+uv run modal app logs reviewpulse
+uv run modal app stop reviewpulse
+```
+Stopping takes both URLs offline. Deploy again to restart.
